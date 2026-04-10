@@ -4,6 +4,7 @@ import adi
 import iio
 from scipy.signal import find_peaks
 from scipy import signal
+from scipy.linalg import toeplitz
 
 from typing import Tuple, Optional
 
@@ -198,8 +199,9 @@ class ADSBTransceiver:
         
         # Decision: True if score_one > score_zero, else False. Convert to int (1s and 0s)
         decoded_bits = (score_one > score_zero).astype(int)
+        raw_packet = signal[preamble_start_index : preamble_start_index + len(self.template) + total_data_samples]
         
-        return decoded_bits, preamble_start_index, data_start_idx
+        return decoded_bits, raw_packet, preamble_start_index, data_start_idx
     
     import numpy as np
 
@@ -217,9 +219,10 @@ class ADSBTransceiver:
         """
         if len(raw_signal) != len(reconstructed_waveform):
             raise ValueError("Arrays must be the same dimension for OLS estimation.")
-        
-        reshape_raw = raw_signal.reshape((int(len(raw_signal)/self.samples_per_half_us), self.samples_per_half_us))
-        reshape_reconstructed = reconstructed_waveform.reshape((int(len(reconstructed_waveform)/self.samples_per_half_us), self.samples_per_half_us))
+        raw_signal_copy = raw_signal.copy()
+        reconstructed_copy = reconstructed_waveform.copy()
+        reshape_raw = raw_signal_copy.reshape((int(len(raw_signal)/self.samples_per_half_us), self.samples_per_half_us))
+        reshape_reconstructed = reconstructed_copy.reshape((int(len(reconstructed_waveform)/self.samples_per_half_us), self.samples_per_half_us))
 
         reshape_raw[:,0] = 0
         reshape_raw[:,-1] = 0
@@ -240,7 +243,66 @@ class ADSBTransceiver:
         optimal_amplitude = cross_corr / template_energy
         
         return optimal_amplitude
+    
+    def estimate_channel_taps(self, raw_slice, perfect_slice, num_taps=10):
+        """
+        Solves the OLS problem to find the FIR filter taps for a short slice of data.
+        """
+        # 1. Build the Toeplitz Convolution Matrix (X)
+        # The first column is our perfect signal, the first row is just padded zeros
+        col = perfect_slice
+        row = np.zeros(num_taps)
+        row[0] = perfect_slice[0]
+        X = toeplitz(col, row)
+        
+        # 2. Solve the Least Squares problem: y = X * h
+        # lstsq returns several things, we only want the first one (the taps, 'h')
+        h, residuals, rank, s = np.linalg.lstsq(X, raw_slice, rcond=None)
+        
+        return h
+    
+    def generate_subtraction_template(self, raw_packet, perfect_packet, num_taps=10, slice_len=96):
+        """
+        Applies the Bookend Method to generate a droop-compensated template.
+        """
+        N = len(perfect_packet) # Should be 1440
+        if len(raw_packet) != len(perfect_packet):
+            raise ValueError("Arrays shoiuld be the same dimension for impulse estimation.")
+        
+        # 1. Extract the Bookends
+        raw_start = raw_packet[:slice_len]
+        perf_start = perfect_packet[:slice_len]
+        
+        raw_end = raw_packet[-slice_len:]
+        perf_end = perfect_packet[-slice_len:]
 
+        # plt.subplot(2,1,1)
+        # plt.plot(raw_packet, label="Raw Packet")
+        # plt.plot(perfect_packet, label="Reconstructed Packet", linestyle="--", marker="o")
+        # plt.legend()
+
+        # plt.subplot(2,1,2)
+        # plt.plot(raw_end, label="Raw Slice")
+        # plt.plot(perf_end, label="Reconstructed Slice", linestyle="--", marker="o")
+        # plt.legend()
+        # plt.show()
+        
+        # 2. Estimate the Filters (h_start and h_end)
+        h_start = self.estimate_channel_taps(raw_start, perf_start, num_taps)
+        h_end = self.estimate_channel_taps(raw_end, perf_end, num_taps)
+        
+        # 3. Dual Convolution
+        # 'same' ensures the output length stays at 1440
+        y_start_full = np.convolve(perfect_packet, h_start, mode='full')
+        y_end_full = np.convolve(perfect_packet, h_end, mode='full')
+        y_start_aligned = y_start_full[:N]
+        y_end_aligned = y_end_full[:N]
+
+        # 4. Cross-Fade (Linear Interpolation)
+        weights = np.linspace(1.0, 0.0, N)
+        compensated_template = (weights * y_start_aligned) + ((1.0 - weights) * y_end_aligned)
+        
+        return compensated_template
     
     def convert_payload_bits_to_str(self, bits: np.ndarray) -> str:
         num_rows = int(len(bits) / 8)
