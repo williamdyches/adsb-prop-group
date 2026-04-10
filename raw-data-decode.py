@@ -33,21 +33,21 @@ success_counter_nor = 0
 while(current_idx < len(sorted_peak_idxs)):
     # Decode payload and validate CRC
     counter = counter+1
-    payload_bits, preamble_start_index, preamble_end_index = adsb.decode_payload(sic_signal, MODE_S_PAYLOAD_LEN_SHORT, sorted_peak_idxs[current_idx])
+    payload_bits, raw_packet, preamble_start_index, preamble_end_index = adsb.decode_payload(sic_signal, MODE_S_PAYLOAD_LEN_SHORT, sorted_peak_idxs[current_idx])
     msg = adsb.convert_payload_bits_to_str(payload_bits)
     crc_check = pms.crc(msg)
 
     if (crc_check != 0):
-        payload_bits, preamble_start_index, preamble_end_index = adsb.decode_payload(sic_signal, MODE_S_PAYLOAD_LEN, sorted_peak_idxs[current_idx])
+        payload_bits, raw_packet, preamble_start_index, preamble_end_index = adsb.decode_payload(sic_signal, MODE_S_PAYLOAD_LEN, sorted_peak_idxs[current_idx])
         msg = adsb.convert_payload_bits_to_str(payload_bits)
         crc_check = pms.crc(msg)
 
-    payload_bits_nor, preamble_start_index_nor, preamble_end_index_nor = adsb.decode_payload(window_signal, MODE_S_PAYLOAD_LEN_SHORT, sorted_peak_idxs[current_idx])
+    payload_bits_nor, raw_packet, preamble_start_index_nor, preamble_end_index_nor = adsb.decode_payload(window_signal, MODE_S_PAYLOAD_LEN_SHORT, sorted_peak_idxs[current_idx])
     msg_nor = adsb.convert_payload_bits_to_str(payload_bits_nor)
     crc_check_nor = pms.crc(msg_nor)
     
     if (crc_check_nor != 0):
-        payload_bits_nor, preamble_start_index_nor, preamble_end_index_nor = adsb.decode_payload(window_signal, MODE_S_PAYLOAD_LEN, sorted_peak_idxs[current_idx])
+        payload_bits_nor, raw_packet, preamble_start_index_nor, preamble_end_index_nor = adsb.decode_payload(window_signal, MODE_S_PAYLOAD_LEN, sorted_peak_idxs[current_idx])
         msg_nor = adsb.convert_payload_bits_to_str(payload_bits_nor)
         crc_check_nor = pms.crc(msg_nor)
 
@@ -66,7 +66,7 @@ while(current_idx < len(sorted_peak_idxs)):
         signal_subtract[preamble_start_index:preamble_end_index] = signal_subtract[preamble_start_index:preamble_end_index]*estimated_pre_amp
         signal_subtract[preamble_end_index:packet_half_index] = signal_subtract[preamble_end_index:packet_half_index]*estimated_packet_amp1
         signal_subtract[packet_half_index:packet_end_index] = signal_subtract[packet_half_index:packet_end_index]*estimated_packet_amp2
-
+        
         success_counter = success_counter + 1
         if (crc_check_nor == 0):
             success_counter_nor = success_counter_nor + 1
@@ -78,18 +78,27 @@ while(current_idx < len(sorted_peak_idxs)):
         # smoothed_subtract = adsb.bessel_low_pass_filter(signal_subtract)
         sic_signal = sic_signal - signal_subtract
 
-        if (crc_check_nor != 0 or True):
+        if (crc_check_nor != 0):
             plt.figure()
-            plt.subplot(3,1,1)
-            plt.plot(pre_sub_signal[preamble_start_index-100:packet_end_index+100])
-            plt.plot(signal_subtract[preamble_start_index-100:packet_end_index+100], linestyle='--')
+            plt.subplot(1,2,1)
+            plt.plot(pre_sub_signal[preamble_start_index-100:packet_end_index+100], label="Initial Signal")
+            plt.plot(signal_subtract[preamble_start_index-100:packet_end_index+100], label="Reconstructed Signal", marker='o')
+            plt.legend()
+            plt.xlabel('Sample Number')
+            plt.ylabel('Amplitude')
+            plt.title('Zoomed Signal Before Subtraction')
 
-            plt.subplot(3,1,2)
-            plt.plot(sic_signal[preamble_start_index-100:packet_end_index+100])
+
+            plt.subplot(1,2,2)
+            plt.plot(sic_signal[preamble_start_index-100:packet_end_index+100], label="Subtracted Signal")
+            plt.legend()
+            plt.xlabel('Sample Number')
+            plt.ylabel('Amplitude')
+            plt.title('Zoomed Signal After Subtraction')
+            plt.show()
 
             plt.subplot(3,1,3)
             plt.plot(window_signal[preamble_start_index-100:packet_end_index+100])
-            plt.show()
 
         # CRC Passed, find new peaks on subtracted waveform
     if (crc_check == 0):
