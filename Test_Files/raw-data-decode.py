@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from adsbtranceiver import ADSBTransceiver
+from ADSB_SDR_Testing.adsb import ADSBTransceiver
 import pyModeS as pms
 
 MODE_S_PAYLOAD_LEN = 112

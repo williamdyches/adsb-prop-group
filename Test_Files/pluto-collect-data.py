@@ -1,13 +1,13 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import os
-from adsbtranceiver import ADSBTransceiver
+from ADSB_SDR_Testing.adsb import ADSBTransceiver
 
 save_directory = r"C:\Users\willf\OneDrive - Georgia Institute of Technology\GT Classes\Propagation Group\ADSB_SDR_Testing\SDR_Data" 
-file_name = "raw_sdr_data_100ms.npy"
+file_name = "raw_sdr_data_2s.npy"
 full_path = os.path.join(save_directory, file_name)
 
-target_total_samples = 1_200_000
+target_total_samples = 24_000_000
 rx_buffer_size = 100_000  # Size of each individual "pull"
 num_captures = target_total_samples // rx_buffer_size
 

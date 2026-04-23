@@ -1,7 +1,7 @@
 import adi
 import numpy as np
 import time
-from adsbtranceiver import ADSBTransceiver
+from ADSB_SDR_Testing.adsb import ADSBTransceiver
 import iio
 import matplotlib.pyplot as plt
 

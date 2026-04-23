@@ -1,14 +1,10 @@
-from matplotlib import pyplot as plt
 import numpy as np
-import adi
-import iio
 from scipy.signal import find_peaks
-from scipy import signal
 from scipy.linalg import toeplitz
 
 from typing import Tuple, Optional
 
-class ADSBTransceiver:
+class ADSB:
     def __init__(self, fs: float = 12e6):
         self.fs = fs
         self.samples_per_half_us = int(0.5e-6 * fs)
@@ -33,18 +29,10 @@ class ADSBTransceiver:
         self.template = np.hstack([
             On, Off, On, Off, Off, Off, Off, On, Off, On, Off, Off, Off, Off, Off, Off
         ])
-
+        
         self.template_energy = np.sum(np.abs(self.template)**2)
-        print(f"Template Energy: {self.template_energy}")
 
-        self.tx_uris = []
-        self.rx_uris = []
-
-        # to be assigned later
-        self.sdr_tx = None
-        self.sdr_rx = None
-        rx_data = None
-
+        
     def create_packet(self, payload_bits: np.ndarray, noise_level: float = 0.0):
         """
         Generates a noisy ADS-B packet from bits using vectorization.
@@ -71,67 +59,6 @@ class ADSBTransceiver:
             signal += noise_level * np.random.randn(len(signal))
             
         return signal, signal_len
-
-    def discover_radios(self):
-        contexts = iio.scan_contexts()
-
-        for uri, description in contexts.items():
-            # Check for RX ID
-            if "1044739659930006f9ff260083d7272600" in description: 
-                self.rx_uris.append(uri)
-                print(f"TX URI: {uri}")
-            # Check for TX ID
-            if "104473965993000121001b003d3529263c" in description:
-                self.tx_uris.append(uri)
-                print(f"RX URI: {uri}")
-
-        if self.tx_uris and self.rx_uris:
-            self.sdr_tx = adi.Pluto(self.tx_uris[0])
-            self.sdr_rx = adi.Pluto(self.rx_uris[0])
-            return True
-            
-        return False
-    
-    def discover_rx_radio(self):
-        contexts = iio.scan_contexts()
-
-        for uri, description in contexts.items():
-            # Check for RX ID
-            if "1044739659930006f9ff260083d7272600" in description: 
-                self.rx_uris.append(uri)
-                print(f"TX URI: {uri}")
-
-        if self.rx_uris:
-            self.sdr_rx = adi.Pluto(self.rx_uris[0])
-            return True
-            
-        return False
-    
-    def configure_tx_radio(self, tx_lo, tx_gain):
-        # 2. Configure Transmitter
-        self.sdr_tx.tx_lo = int(tx_lo)
-        self.sdr_tx.tx_hardwaregain_chan0 = tx_gain
-        self.sdr_tx.sample_rate = int(self.fs)
-
-    def configure_rx_radio(self, rx_lo, rx_buffer_size):
-        # 3. Configure Receiver
-        self.sdr_rx.rx_lo = int(rx_lo)
-        self.sdr_rx.sample_rate = int(self.fs)
-        self.sdr_rx.rx_buffer_size = rx_buffer_size  # Size of our "packet" window
-        self.sdr_rx.gain_control_mode_chan0 = "fast_attack"
-
-    
-    def cyclic_transmit(self, tx_packet):
-        self.sdr_tx.tx_cyclic_buffer = True # Repeat the packet so we don't miss it
-        self.sdr_tx.tx(tx_packet)
-
-    def receive_data(self):
-        self.rx_data = self.sdr_rx.rx()
-
-        return self.rx_data
-
-    def clean_up(self):
-        self.sdr_tx.tx_destroy_buffer()
 
     def detect_preamble_peaks(self, signal):
         # Matched Filter
@@ -294,29 +221,16 @@ class ADSBTransceiver:
         # 3. Dual Convolution
         # 'same' ensures the output length stays at 1440
         y_start_full = np.convolve(perfect_packet, h_start, mode='full')
-        y_end_full = np.convolve(perfect_packet, h_end, mode='full')
+        # y_end_full = np.convolve(perfect_packet, h_end, mode='full')
         y_start_aligned = y_start_full[:N]
-        y_end_aligned = y_end_full[:N]
+        # y_end_aligned = y_end_full[:N]
 
         # 4. Cross-Fade (Linear Interpolation)
-        weights = np.linspace(1.0, 0.0, N)
-        compensated_template = (weights * y_start_aligned) + ((1.0 - weights) * y_end_aligned)
+        # weights = np.linspace(1.0, 0.0, N)
+        # compensated_template = (weights * y_start_aligned) + ((1.0 - weights) * y_end_aligned)
         
-        return compensated_template
-    
-    def convert_payload_bits_to_str(self, bits: np.ndarray) -> str:
-        num_rows = int(len(bits) / 8)
-        # We reshape to (14, 8) so each row is one byte
-        bytes_data = bits.reshape(num_rows, 8)
-        
-        # sum(bit * 2^index) to get powers_of_two = [128, 64, 32, 16, 8, 4, 2, 1]
-        powers_of_two = 2**np.arange(7, -1, -1)
-        byte_values = np.dot(bytes_data, powers_of_two)
-        
-        # '02X' ensures each byte is 2 chars wide, uppercase, with leading zeros
-        hex_string = "".join(f"{int(b):02X}" for b in byte_values)
-        
-        return hex_string
+        # return compensated_template
+        return y_start_aligned
 
     ## -- Depricated -- ##
 
@@ -366,20 +280,4 @@ class ADSBTransceiver:
         
         return decoded_bits, correlation, data_start_idx, preamble_start_index, signal_amp
 
-    def bessel_low_pass_filter(self, data, cutoff_freq=5e6, order=4):
-        """
-        Applies a zero-phase low-pass Bessel filter to a signal.
-        """
-        # 1. Calculate the Nyquist frequency (half the sample rate)
-        nyquist = 0.5 * self.fs
-        
-        # 2. Normalize the cutoff frequency (must be between 0 and 1)
-        normalized_cutoff = cutoff_freq / nyquist
-        
-        # 3. Design the Bessel filter
-        b, a = signal.bessel(N=order, Wn=normalized_cutoff, btype='low', analog=False)
-        
-        # 4. Apply the filter forward and backward for ZERO time delay
-        smoothed_data = signal.filtfilt(b, a, data)
-        
-        return smoothed_data
+    
